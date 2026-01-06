@@ -1,0 +1,143 @@
+# ============================================================================
+# GITHUB ACTIONS: CI/CD PIPELINE
+# ============================================================================
+# 
+# ¿QUÉ ES GITHUB ACTIONS?
+# Es un robot que vive en GitHub y ejecuta tareas automáticamente cuando
+# haces cambios en tu código (ej: cuando haces "git push").
+#
+# ¿QUÉ HACE ESTE ARCHIVO?
+# 1. Cada vez que subes código a GitHub (rama 'main')
+# 2. Ejecuta todos los tests automáticamente
+# 3. Si los tests pasan ✅, despliega la app a Google Cloud
+# 4. Si los tests fallan ❌, NO despliega (evita romper producción)
+#
+# CONCEPTOS CLAVE:
+# - Workflow: El proceso completo (este archivo)
+# - Job: Una tarea dentro del workflow (ej: "test", "deploy")
+# - Step: Un paso dentro de un job (ej: "instalar dependencias")
+# - Runner: La máquina virtual donde se ejecuta (Ubuntu Linux)
+# ============================================================================
+
+name: CI/CD Pipeline
+
+# ¿CUÁNDO SE EJECUTA?
+# "on" define los eventos que activan este workflow
+on:
+  push:
+    branches: [ main ]  # Solo cuando subes a la rama 'main'
+  pull_request:
+    branches: [ main ]  # O cuando alguien hace un Pull Request
+
+# PERMISOS (para que GitHub Actions pueda leer tu código)
+permissions:
+  contents: read
+
+# ============================================================================
+# JOBS (Tareas a Ejecutar)
+# ============================================================================
+jobs:
+
+  # --------------------------------------------------------------------------
+  # JOB 1: TESTS AUTOMATIZADOS
+  # --------------------------------------------------------------------------
+  test:
+    name: 🧪 Ejecutar Tests
+    runs-on: ubuntu-latest  # Máquina virtual con Ubuntu
+    
+    steps:
+      # STEP 1: Descargar el código del repositorio
+      - name: 📥 Checkout código
+        uses: actions/checkout@v4
+        # "uses" significa "usar una acción pre-hecha"
+        # checkout@v4 descarga tu código a la máquina virtual
+
+      # STEP 2: Instalar Python 3.10
+      - name: 🐍 Configurar Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+          cache: 'pip'  # Cachea las dependencias para ir más rápido
+
+      # STEP 3: Instalar dependencias (Flask, numpy, etc.)
+      - name: 📦 Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+        # "run" ejecuta comandos de terminal
+
+      # STEP 4: Ejecutar los tests con pytest
+      - name: ✅ Ejecutar tests
+        run: |
+          pytest test_app.py -v --tb=short
+        # -v = verbose (muestra detalles)
+        # --tb=short = muestra errores de forma resumida
+
+      # STEP 5: Subir reporte de tests (opcional)
+      - name: 📊 Subir reporte de tests
+        if: always()  # Ejecutar incluso si los tests fallan
+        uses: actions/upload-artifact@v3
+        with:
+          name: test-results
+          path: pytest-report.xml
+          retention-days: 30
+
+  # --------------------------------------------------------------------------
+  # JOB 2: DESPLIEGUE A GOOGLE CLOUD
+  # --------------------------------------------------------------------------
+  deploy:
+    name: 🚀 Desplegar a Google Cloud
+    runs-on: ubuntu-latest
+    needs: test  # ⚠️ IMPORTANTE: Solo se ejecuta si "test" pasó
+    
+    # Solo desplegar cuando se sube a 'main' (no en Pull Requests)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    
+    steps:
+      # STEP 1: Descargar el código
+      - name: 📥 Checkout código
+        uses: actions/checkout@v4
+
+      # STEP 2: Autenticarse con Google Cloud
+      - name: 🔐 Autenticar con Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+        # ⚠️ IMPORTANTE: Debes crear un "Secret" en GitHub llamado GCP_SA_KEY
+        # con las credenciales de Google Cloud (explicado en GITHUB_SETUP.md)
+
+      # STEP 3: Configurar Google Cloud SDK
+      - name: ☁️ Configurar Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+        # ⚠️ IMPORTANTE: También necesitas crear GCP_PROJECT_ID en Secrets
+
+      # STEP 4: Desplegar a App Engine
+      - name: 🚀 Desplegar a App Engine
+        run: |
+          gcloud app deploy app.yaml --quiet
+        # --quiet = no pedir confirmación (automático)
+
+      # STEP 5: Notificar éxito
+      - name: ✅ Despliegue exitoso
+        run: |
+          echo "🎉 Aplicación desplegada exitosamente!"
+          echo "URL: https://${{ secrets.GCP_PROJECT_ID }}.appspot.com"
+
+# ============================================================================
+# RESUMEN DEL FLUJO:
+# ============================================================================
+# 1. Haces "git push" a GitHub
+# 2. GitHub Actions detecta el cambio
+# 3. Ejecuta el job "test":
+#    - Instala Python y dependencias
+#    - Ejecuta pytest
+# 4. Si los tests pasan ✅:
+#    - Ejecuta el job "deploy"
+#    - Se autentica con Google Cloud
+#    - Despliega la app con "gcloud app deploy"
+# 5. Si los tests fallan ❌:
+#    - NO despliega (protege producción)
+#    - Te notifica el error
+# ============================================================================
